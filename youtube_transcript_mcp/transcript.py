@@ -32,6 +32,10 @@ _WHISPER_MAX_BYTES = 24 * 1024 * 1024
 _GROQ_URL = "https://api.groq.com/openai/v1/audio/transcriptions"
 _GROQ_MODEL = "whisper-large-v3-turbo"
 
+#: yt-dlp has no notion of a rotating proxy, so a blocked IP is retried here.
+_YT_DLP_TRIES = 4
+_BLOCKED_MARKERS = ("not a bot", "429", "too many requests")
+
 
 class TranscriptError(RuntimeError):
     """No backend could produce a transcript."""
@@ -76,8 +80,7 @@ def _via_transcript_api(video_id: str, languages: list[str]) -> Transcript | Non
     from youtube_transcript_api import YouTubeTranscriptApi
 
     proxy_config = None
-    credentials = webshare_credentials()
-    if credentials and not os.environ.get("YTM_PROXY"):
+    if credentials := webshare_credentials():
         from youtube_transcript_api.proxies import WebshareProxyConfig
 
         # Worth preferring over a plain proxy URL: this retries a blocked
@@ -145,6 +148,20 @@ def _pick_track(tracks: dict, languages: list[str]) -> tuple[str, str] | None:
 
 
 def _via_yt_dlp(video_id: str, languages: list[str]) -> Transcript | None:
+    """Try yt-dlp, drawing a new IP when blocked. Only Webshare is known to rotate."""
+    tries = _YT_DLP_TRIES if webshare_credentials() else 1
+    for attempt in range(1, tries + 1):
+        try:
+            return _yt_dlp_once(video_id, languages)
+        except Exception as exc:
+            blocked = any(marker in str(exc).lower() for marker in _BLOCKED_MARKERS)
+            if attempt == tries or not blocked:
+                raise
+            log.info("yt-dlp blocked for %s, retrying on a new IP (%d/%d)", video_id, attempt, tries)
+    return None
+
+
+def _yt_dlp_once(video_id: str, languages: list[str]) -> Transcript | None:
     import yt_dlp
 
     opts = {"skip_download": True, "quiet": True, "no_warnings": True}

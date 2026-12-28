@@ -51,12 +51,11 @@ def proxy() -> str | None:
     The `-rotate` suffix is the whole point of the Webshare branch: without it
     Webshare pins the session to one residential IP, which YouTube blocks about
     as readily as a datacenter one. With it, every request draws a fresh IP from
-    the pool. An explicit YTM_PROXY still wins, for non-Webshare providers.
+    the pool. The Webshare pair wins over YTM_PROXY: with both set, a plain URL
+    would silently switch off the retry-on-a-new-IP behavior.
     """
-    if explicit := os.environ.get("YTM_PROXY"):
-        return explicit
     if credentials := webshare_credentials():
         username, password = credentials
         username = username.removesuffix("-rotate")
         return f"http://{username}-rotate:{password}@p.webshare.io:80/"
-    return None
+    return os.environ.get("YTM_PROXY") or None
